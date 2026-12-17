@@ -20,6 +20,32 @@
   - H0 的真实 DSH 安装与隔离验证未执行（未安装第三方 SDK、未联网拉取上游、未验证 Codex transport/暂停语义）。DSH 适配器按 fail-closed 实现，默认不可用。
   - 生产 S5/Enforcement、Credits 与真实模型调用本轮未触碰；所有验收均为 fake/本地。
 
+## 2026-12-17 / H0（Harness 安装与可行性 Gate）
+
+- 状态：`BLOCKED`——官方固定版本已完成隔离安装与离线启动；Codex transport、可持久暂停与真实模型窗口验证**不通过**。
+- 上游定点核对（只读）：
+  - 官方仓库 `https://github.com/deepseek-ai/deepseek-harness`（MIT，Copyright 2026 DeepSeek）。PyPI 上同名 `deepseek-harness` 为第三方作者（`HenryZ838978`）的协议客户端，**未安装、未使用**。
+  - 固定 tag `dsh-v0.3.0-rc.2` = commit `3c8592f5417a5cb74e52832ac656260f3a3b58ee`；固定包 `deepseek-harness-sdk==0.3.0rc2`（wheel sha256 `26539a9fdadfe8bd1335c660603f4f87714dac985fb54ae31fe5bff335138310`）；运行时 `deepseek-harness-runtime-bin==0.3.0rc2`（manylinux x86_64 wheel sha256 前缀 `3f51e90feff92d57…`，约 96.9 MiB）。`requires-python>=3.10`，依赖 `pydantic>=2.12,<3`。
+- 隔离安装与启动（已通过）：
+  - 独立 venv `/tmp/h0/venv`（Python 3.11.16），独立 `DSH_HOME=/tmp/h0/dsh-home`、workspace `/tmp/h0/workspace`；未写入项目 `.venv`、`uv.lock` 或 `~/.honeyos`。
+  - `dsh` 在未显式提供 `DSH_HOME` 时直接拒绝启动（"never uses ~/.dsh implicitly"）。
+  - `dsh --profile sdk-minimal --dump-config` 成功，最小 profile 仅含 `bash`、`read_image` 等工具，无生产插件。
+  - 无凭据最小任务：SDK 正常启动并生成 session，但在模型请求发出前失败，错误码 `MISSING_CREDENTIAL`（`llm-deepseek: no API key for provider route "deepseek-official"`），会话事件/状态落盘。**未产生模型出站请求**。
+- 阻断项（真实证据）：
+  1. **凭据缺失**：环境无 `DEEPSEEK_API_KEY`，`~/.honeyos` 无 `.env`/`config.yaml`/`auth.json`，本机无法执行真实模型窗口验证。
+  2. **Codex transport 不支持**：`0.3.0rc2` SDK 只接受 DeepSeek-compatible `base_url`/`api_key`（provider 路由 `deepseek-official`），源码与文档中无 Codex/OAuth transport。
+  3. **暂停语义不满足**：SDK 仅暴露 `run` / `start_session` / `resume_session` / `close`，无 `pause`/`cancel`。只能做"步骤边界协作式暂停 + 按 session id 恢复"，进行中的请求不可中断。
+- 代码证据：
+  - `honeyos/harness/adapter.py` 固定 `PINNED_DSH_VERSION` / `PINNED_DSH_TAG` / `PINNED_DSH_COMMIT`；
+  - 新增 `probe_dsh()` / `DshCapabilities`，以结构化事实记录 `pause=False`、`cancel=False`、`codex_transport=False`、凭据是否就绪；
+  - `DshHarnessAdapter` **保持 fail-closed**，未切换到可用。
+- 验证：`tests/honeyos/test_harness_h1.py::test_dsh_probe_records_verified_capability_gaps` 断言上述缺口；H1 测试 20 项通过。
+- 最小替代路线（未启用，需用户确认）：
+  - 模型：DSH `base_url` 指向 HoneyOS Model Gateway 的本地 OpenAI-compatible 桥，每任务临时凭据，DSH 不持有正式账户；
+  - 暂停：适配器在步骤边界停止下发 prompt 并保存 session id，恢复走 `resume_session`；进行中请求标记为不可中断；
+  - 必须先用真实凭据在隔离环境跑通一次真实模型路径，才能把适配器切为可用。
+- 需要用户决定：提供可用的 `DEEPSEEK_API_KEY`（或确认改用 HoneyOS 现有 provider 桥做等效验证），以及是否接受"步骤边界暂停"替代 SDK 级暂停。
+
 ## 2026-12-17 / H1（统一执行适配、上下文与预算边界）
 
 - 状态：`PASS`（fake gate）
@@ -94,7 +120,7 @@
 
 ## 剩余阻断与建议顺序
 
-1. H0：固定 DSH 版本安装 + 隔离 home + Codex transport/暂停能力验证（需用户授权安装第三方代码/真实模型窗口）。未通过前 `DshHarnessAdapter` 保持不可用。
+1. H0：官方 `dsh-v0.3.0-rc.2` 已隔离安装并可启动，但真实模型验证因缺少 `DEEPSEEK_API_KEY` 阻断；SDK 无 Codex transport 与 pause/cancel API，需用户确认替代路线后再决定是否切换适配器。未通过前 `DshHarnessAdapter` 保持不可用。
 2. 接线：Gateway 入站消息 → `MessageInbox`；Scheduler/Topic Pool → `AutonomyService`；既有 model router → `ModelGateway`；既有 Tool Executor/Registry → `ToolExecutor` + `ToolCatalog`。
 3. S8-U 定点核对；S8-UI 及端到端浏览器 Gate。
 4. 真实费用、生产启用、合并部署需单独审批；本轮未做。

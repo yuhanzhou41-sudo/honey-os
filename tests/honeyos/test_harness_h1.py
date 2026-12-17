@@ -518,6 +518,25 @@ def test_dsh_adapter_is_fail_closed_and_env_is_sanitized(tmp_path):
     assert env["DSH_DEBUG"] == "1"
 
 
+def test_dsh_probe_records_verified_capability_gaps(monkeypatch):
+    from honeyos.harness.adapter import (
+        PINNED_DSH_TAG,
+        PINNED_DSH_VERSION,
+        probe_dsh,
+    )
+
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    caps = probe_dsh(env={})
+    assert caps.pinned_version == PINNED_DSH_VERSION == "0.3.0rc2"
+    assert caps.pinned_tag == PINNED_DSH_TAG == "dsh-v0.3.0-rc.2"
+    assert caps.resume_session is True
+    assert caps.pause is False
+    assert caps.cancel is False
+    assert caps.codex_transport is False
+    assert caps.credential_present is False
+    assert probe_dsh(env={"DEEPSEEK_API_KEY": "x"}).credential_present is True
+
+
 def _envelope(*, owner: str = "user:local", task_id: str = "task-ctx"):
     from honeyos.harness.contracts import BudgetRef, TaskEnvelope
 

@@ -213,6 +213,17 @@ def fake_plan(
 # ----------------------------------------------------------------------
 # DeepSeek Harness adapter (fail-closed, never auto-enabled)
 # ----------------------------------------------------------------------
+# Verified 2026-12-17 against the official repository/release:
+#   repo  https://github.com/deepseek-ai/deepseek-harness
+#   tag   dsh-v0.3.0-rc.2 (commit 3c8592f5417a5cb74e52832ac656260f3a3b58ee)
+#   sdist/wheel deepseek-harness-sdk==0.3.0rc2 (MIT)
+# The upstream Python SDK exposes run/start_session/resume_session/close only:
+# there is no pause, cancel or Codex/OAuth transport, so the H0 gate cannot be
+# declared passed.  Keep the adapter unavailable until that is resolved.
+PINNED_DSH_VERSION = "0.3.0rc2"
+PINNED_DSH_TAG = "dsh-v0.3.0-rc.2"
+PINNED_DSH_COMMIT = "3c8592f5417a5cb74e52832ac656260f3a3b58ee"
+
 _SECRET_ENV_HINTS = (
     "KEY",
     "TOKEN",
@@ -339,14 +350,65 @@ def dsh_available() -> bool:
     return True
 
 
+@dataclass(frozen=True)
+class DshCapabilities:
+    """What the pinned upstream SDK can and cannot do right now.
+
+    Recorded from the real 0.3.0rc2 package: it can start a session, run one
+    prompt and resume a session by id; it has no pause/cancel API and no
+    Codex/OAuth transport, and every model route needs a credential.
+    """
+
+    sdk_available: bool
+    sdk_version: str
+    pinned_version: str = PINNED_DSH_VERSION
+    pinned_tag: str = PINNED_DSH_TAG
+    pinned_commit: str = PINNED_DSH_COMMIT
+    resume_session: bool = True
+    pause: bool = False
+    cancel: bool = False
+    codex_transport: bool = False
+    requires_credential: bool = True
+    credential_present: bool = False
+    notes: str = (
+        "pause is only a coordinator-side stop between steps; an in-flight "
+        "request cannot be interrupted and must be reported as such"
+    )
+
+
+def probe_dsh(env: Mapping[str, str] | None = None) -> DshCapabilities:
+    """Inspect the installed SDK without starting a runtime or spending tokens."""
+
+    version = ""
+    available = dsh_available()
+    if available:  # pragma: no cover - depends on optional install
+        try:
+            from importlib import metadata
+
+            version = metadata.version("deepseek-harness-sdk")
+        except Exception:
+            version = ""
+    source = os.environ if env is None else env
+    return DshCapabilities(
+        sdk_available=available,
+        sdk_version=version,
+        credential_present=bool(source.get("DEEPSEEK_API_KEY", "").strip()),
+    )
+
+
 __all__ = [
+    "DshCapabilities",
     "DshHarnessAdapter",
     "FakeHarnessAdapter",
     "HarnessAction",
     "HarnessAdapter",
     "HarnessContext",
     "HarnessUnavailable",
+    "PINNED_DSH_COMMIT",
+    "PINNED_DSH_TAG",
+    "PINNED_DSH_VERSION",
     "build_isolated_env",
     "dsh_available",
     "fake_plan",
+    "probe_dsh",
 ]
